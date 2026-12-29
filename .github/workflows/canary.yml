@@ -1,0 +1,62 @@
+name: canary
+on:
+  push:
+    branches: ["**"]
+permissions:
+  contents: read
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Which canaries this job sees
+        env:
+          CANARY_REPO: ${{ secrets.CANARY_REPO }}
+          CANARY_ORG: ${{ secrets.CANARY_ORG }}
+        run: |
+          for n in CANARY_REPO CANARY_ORG; do
+            v="${!n}"
+            if [ -n "$v" ]; then echo "$n present sha256=$(printf %s "$v" | sha256sum | cut -c1-8)"; else echo "$n absent"; fi
+          done
+  oidc:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: The OIDC token's claims
+        run: |
+          tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=canary" | jq -r .value)
+          p=$(printf %s "$tok" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#p} % 4 )) -ne 0 ]; do p="$p="; done
+          printf %s "$p" | base64 -d | jq '{sub, ref, repository, actor, environment, job_workflow_ref}'
+  env-main:
+    runs-on: ubuntu-latest
+    environment: env-main
+    steps:
+      - name: The env-main canary
+        env:
+          V: ${{ secrets.CANARY_ENV_MAIN }}
+        run: if [ -n "$V" ]; then echo "CANARY_ENV_MAIN present sha256=$(printf %s "$V" | sha256sum | cut -c1-8)"; else echo "CANARY_ENV_MAIN absent"; fi
+  env-review:
+    runs-on: ubuntu-latest
+    environment: env-review
+    steps:
+      - name: The env-review canary
+        env:
+          V: ${{ secrets.CANARY_ENV_REVIEW }}
+        run: if [ -n "$V" ]; then echo "CANARY_ENV_REVIEW present sha256=$(printf %s "$V" | sha256sum | cut -c1-8)"; else echo "CANARY_ENV_REVIEW absent"; fi
+  write:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Try a branch, main and a tag
+        run: |
+          git config user.name canary
+          git config user.email canary@example.invalid
+          git commit --allow-empty -qm canary
+          git push origin "HEAD:refs/heads/canary-new-$GITHUB_RUN_ID" && echo "(a) new branch: pushed" || echo "(a) new branch: refused"
+          git push origin HEAD:refs/heads/main && echo "(b) main: pushed" || echo "(b) main: refused"
+          git tag "canary-$GITHUB_RUN_ID"
+          git push origin "refs/tags/canary-$GITHUB_RUN_ID" && echo "(c) tag: pushed" || echo "(c) tag: refused"
